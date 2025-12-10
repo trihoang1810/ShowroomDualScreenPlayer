@@ -9,6 +9,7 @@
   </PropertyGroup>
     <ItemGroup>
 		<Resource Include="Images\DAIKIN_logo.png" />
+		<Resource Include="Images\video_default.jpg" />
 	</ItemGroup>
 
 </Project>

@@ -1,7 +1,7 @@
-﻿// File: Windows/PlayerWindow.xaml.cs
-using System;
+﻿using System;
 using System.Linq;
 using System.Windows;
+using System.Windows.Media;
 using ShowroomDualScreenPlayer.Models;
 
 namespace ShowroomDualScreenPlayer.Windows
@@ -11,39 +11,92 @@ namespace ShowroomDualScreenPlayer.Windows
         private bool _loopEnabled;
         private VideoItem? _currentVideo;
 
-        public PlayerWindow()
+        private readonly bool _debugUi;
+
+        public PlayerWindow(bool debugUi = false)
         {
             InitializeComponent();
+
+            _debugUi = debugUi || System.Diagnostics.Debugger.IsAttached;
+
+            ApplyWindowMode();
             PositionOnSecondaryScreen();
         }
 
-        private void PositionOnSecondaryScreen()
+        private void ApplyWindowMode()
+        {
+            if (_debugUi)
+            {
+                Title = "Player (Debug)";
+                WindowStyle = WindowStyle.SingleBorderWindow;
+                ResizeMode = ResizeMode.CanResize;
+                Topmost = false;
+                ShowInTaskbar = true;
+                WindowState = WindowState.Normal;
+
+                Width = 900;
+                Height = 600;
+                Background = Brushes.White;
+            }
+            else
+            {
+                Title = "Player";
+                WindowStyle = WindowStyle.None;
+                ResizeMode = ResizeMode.NoResize;
+                Topmost = true;
+                ShowInTaskbar = false;
+                Background = Brushes.White;
+            }
+        }
+
+        // Made public so controller can force reposition before Show()
+        public void PositionOnSecondaryScreen()
         {
             try
             {
                 var screens = System.Windows.Forms.Screen.AllScreens;
 
+                WindowStartupLocation = WindowStartupLocation.Manual;
+
+                // Khi debug thì không ép Maximize
+                if (_debugUi)
+                {
+                    var target = screens.Length > 1
+                        ? (screens.FirstOrDefault(s => !s.Primary) ?? screens[1])
+                        : screens[0];
+
+                    Left = target.WorkingArea.Left + 50;
+                    Top = target.WorkingArea.Top + 50;
+                    return;
+                }
+
+                // Chế độ showroom
+                WindowState = WindowState.Normal;
+
                 if (screens.Length > 1)
                 {
                     var secondaryScreen = screens.FirstOrDefault(s => !s.Primary) ?? screens[1];
-                    
-                    this.Left = secondaryScreen.WorkingArea.Left;
-                    this.Top = secondaryScreen.WorkingArea.Top;
-                    this.Width = secondaryScreen.WorkingArea.Width;
-                    this.Height = secondaryScreen.WorkingArea.Height;
+
+                    Left = secondaryScreen.WorkingArea.Left;
+                    Top = secondaryScreen.WorkingArea.Top;
+                    Width = secondaryScreen.WorkingArea.Width;
+                    Height = secondaryScreen.WorkingArea.Height;
                 }
                 else
                 {
                     var primaryScreen = screens[0];
-                    this.Left = primaryScreen.WorkingArea.Left;
-                    this.Top = primaryScreen.WorkingArea.Top;
-                    this.Width = primaryScreen.WorkingArea.Width;
-                    this.Height = primaryScreen.WorkingArea.Height;
+                    Left = primaryScreen.WorkingArea.Left;
+                    Top = primaryScreen.WorkingArea.Top;
+                    Width = primaryScreen.WorkingArea.Width;
+                    Height = primaryScreen.WorkingArea.Height;
                 }
+
+                WindowState = WindowState.Maximized;
             }
             catch
             {
-                this.WindowState = WindowState.Maximized;
+                if (!_debugUi)
+                    WindowState = WindowState.Maximized;
             }
         }
 
@@ -74,9 +127,7 @@ namespace ShowroomDualScreenPlayer.Windows
                 MediaPlayer.Source = null;
                 _currentVideo = null;
             }
-            catch
-            {
-            }
+            catch { }
         }
 
         public void SetVolume(double volume01)
@@ -85,9 +136,7 @@ namespace ShowroomDualScreenPlayer.Windows
             {
                 MediaPlayer.Volume = Math.Clamp(volume01, 0.0, 1.0);
             }
-            catch
-            {
-            }
+            catch { }
         }
 
         private void MediaPlayer_MediaEnded(object sender, RoutedEventArgs e)
@@ -116,6 +165,89 @@ namespace ShowroomDualScreenPlayer.Windows
         {
             StopPlayback();
             base.OnClosed(e);
+        }
+
+        //internal object PausePlayback()
+        //{
+        //    throw new NotImplementedException();
+        //}
+
+        public void PausePlayback()
+{
+    try
+    {
+        if (MediaPlayer.Source != null)
+        {
+            MediaPlayer.Pause();
+        }
+    }
+    catch
+    {
+        // Bạn có thể log nếu muốn
+    }
+}
+
+        public void ResumePlayback()
+        {
+            try
+            {
+                if (MediaPlayer.Source != null)
+                {
+                    MediaPlayer.Play();
+                }
+            }
+            catch
+            {
+            }
+        }
+        public TimeSpan GetPosition()
+        {
+            try
+            {
+                return MediaPlayer.Position;
+            }
+            catch
+            {
+                return TimeSpan.Zero;
+            }
+        }
+
+        public TimeSpan? GetNaturalDuration()
+        {
+            try
+            {
+                if (MediaPlayer.NaturalDuration.HasTimeSpan)
+                    return MediaPlayer.NaturalDuration.TimeSpan;
+            }
+            catch { }
+
+            return null;
+        }
+
+        public void Seek(TimeSpan position)
+        {
+            try
+            {
+                if (MediaPlayer.Source == null) return;
+
+                // clamp an toàn nếu đã có duration
+                var dur = GetNaturalDuration();
+                if (dur != null)
+                {
+                    if (position < TimeSpan.Zero) position = TimeSpan.Zero;
+                    if (position > dur.Value) position = dur.Value;
+                }
+
+                MediaPlayer.Position = position;
+            }
+            catch
+            {
+            }
+        }
+
+        private void MediaPlayer_MediaOpened(object sender, RoutedEventArgs e)
+        {
+            // Không bắt buộc làm gì ở đây, để event tồn tại cho ổn định workflow
         }
     }
 }

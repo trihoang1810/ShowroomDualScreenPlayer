@@ -1,15 +1,20 @@
 ﻿// File: Windows/ControllerWindow.xaml.cs
+using ShowroomDualScreenPlayer.Animations;
+using ShowroomDualScreenPlayer.Models;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 using System.Windows.Media.Animation;
-using ShowroomDualScreenPlayer.Animations;
-using ShowroomDualScreenPlayer.Models;
 
 namespace ShowroomDualScreenPlayer.Windows
 {
@@ -22,16 +27,113 @@ namespace ShowroomDualScreenPlayer.Windows
         private int _currentIndex = -1;
         private string _currentCategory = "All";
         private bool _sidebarVisible = true;
+        private readonly DispatcherTimer _positionTimer;
+        private bool _isUserScrubbing;
+        // Realtime search query
+        private string _searchQuery = string.Empty;
+
+        // Drag-to-scroll support fields
+        private bool _isScrollDragging = false;
+        private Point _scrollDragStart;
+        private double _scrollStartOffset;
+
+        // New: support for distinguishing click vs drag
+        private bool _isPotentialDrag = false;
+        private Point _mouseDownPoint;
+        private const double DragThreshold = 4.0; // pixels
+
+        // Deterministic emoji/icon palette for category representation
+        private static readonly string[] CategoryIcons = new[]
+        {
+            "🎬","📁","📺","🎵","🔧","🛠️","🏷️","🌟","🌈","🌀",
+            "🛰️","🧭","🔔","📷","🎯","🔋","💡","🧩","🗂️"
+        };
 
         public ControllerWindow()
         {
             InitializeComponent();
+            _positionTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(250)
+            };
+            _positionTimer.Tick += PositionTimer_Tick;
+            _positionTimer.Start();
             _allVideos = new ObservableCollection<VideoItem>();
             _filteredVideos = new ObservableCollection<VideoItem>();
             _categories = new List<string>();
             VideoListBox.ItemsSource = _filteredVideos;
             LoadVideosFromSubfolders();
             UpdateControlsState();
+            // KIỂM TRA MÀN HÌNH THỨ 2 NGAY KHI KHỞI ĐỘNG
+            if (!CheckSecondScreen())
+            {
+                // Nếu không có màn hình thứ 2, hiện cảnh báo và tắt app
+                MessageBox.Show(
+                   "⚠️ SECOND DISPLAY NOT DETECTED!\n\n" +
+                "This application requires 2 displays to operate:\n" +
+                "• Display 1: Controller (control)\n" +
+                "• Display 2: Player (video playback)\n\n" +
+                "Please:\n" +
+                "1. Connect a second display\n" +
+                "2. Make sure Windows detects the display\n" +
+                "3. Restart the application\n\n" +
+                "The application will close automatically.",
+                "Second display required",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning
+                );
+
+                // Đóng app
+                if (!System.Diagnostics.Debugger.IsAttached)
+                {
+                    Application.Current.Shutdown();
+                }
+                return;
+            }
+
+            _allVideos = new ObservableCollection<VideoItem>();
+            _filteredVideos = new ObservableCollection<VideoItem>();
+            _categories = new List<string>();
+            VideoListBox.ItemsSource = _filteredVideos;
+            LoadVideosFromSubfolders();
+            UpdateControlsState();
+        }
+
+        private bool CheckSecondScreen()
+        {
+            try
+            {
+                var screens = System.Windows.Forms.Screen.AllScreens;
+
+                // Log thông tin màn hình để debug
+                System.Diagnostics.Debug.WriteLine($"=== SCREEN DETECTION ===");
+                System.Diagnostics.Debug.WriteLine($"Total screens detected: {screens.Length}");
+
+                for (int i = 0; i < screens.Length; i++)
+                {
+                    var screen = screens[i];
+                    System.Diagnostics.Debug.WriteLine($"Screen {i + 1}:");
+                    System.Diagnostics.Debug.WriteLine($"  Device: {screen.DeviceName}");
+                    System.Diagnostics.Debug.WriteLine($"  Primary: {screen.Primary}");
+                    System.Diagnostics.Debug.WriteLine($"  Bounds: {screen.Bounds}");
+                    System.Diagnostics.Debug.WriteLine($"  Working Area: {screen.WorkingArea}");
+                }
+
+                // Kiểm tra có ít nhất 2 màn hình
+                if (screens.Length < 2)
+                {
+                    System.Diagnostics.Debug.WriteLine("❌ KHÔNG ĐỦ MÀN HÌNH! Chỉ phát hiện " + screens.Length + " màn hình.");
+                    return false;
+                }
+
+                System.Diagnostics.Debug.WriteLine("✅ Phát hiện đủ màn hình!");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"❌ Lỗi kiểm tra màn hình: {ex.Message}");
+                return false;
+            }
         }
 
         private void HamburgerButton_Click(object sender, RoutedEventArgs e)
@@ -86,12 +188,12 @@ namespace ShowroomDualScreenPlayer.Windows
                     MessageBox.Show($"Videos folder created at: {videosFolder}\n\n" +
                                     "STRUCTURE:\n" +
                                     "Videos/\n" +
-                                    "  ├─ Category1/\n" +
-                                    "  │   ├─ video1.mp4\n" +
-                                    "  │   ├─ video1.jpg (thumbnail)\n" +
-                                    "  │   └─ video2.mp4\n" +
-                                    "  └─ Category2/\n" +
-                                    "      └─ video3.mp4\n\n" +
+                                    "  +- Category1/\n" +
+                                    "  ¦   +- video1.mp4\n" +
+                                    "  ¦   +- video1.jpg (thumbnail)\n" +
+                                    "  ¦   +- video2.mp4\n" +
+                                    "  +- Category2/\n" +
+                                    "      +- video3.mp4\n\n" +
                                     "Supported formats: .mp4, .wmv, .avi\n" +
                                     "Thumbnail formats: .jpg, .jpeg, .png, .bmp",
                                     "Videos Folder Created",
@@ -131,6 +233,7 @@ namespace ShowroomDualScreenPlayer.Windows
                 }
 
                 CreateCategoryButtons();
+                // Apply default filters after loading
                 FilterByCategory("All");
 
                 if (_allVideos.Count == 0)
@@ -160,9 +263,48 @@ namespace ShowroomDualScreenPlayer.Windows
             {
                 var button = new Button
                 {
-                    Content = category,
-                    Tag = category
+                    Tag = category,
+                    Padding = new Thickness(18, 12, 18, 12),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    MinWidth = 180,
+                    Margin = new Thickness(8, 6, 8, 6)
                 };
+
+                // Build content: icon + category name (bigger)
+                var contentGrid = new Grid
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+
+                contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+
+                var iconText = new TextBlock
+                {
+                    Text = GetIconForCategory(category),
+                    FontSize = 22,
+                    Margin = new Thickness(0, 0, 12, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(iconText, 0);
+                var labelText = new TextBlock
+                {
+                    Text = category,
+                    FontSize = 16,
+                    VerticalAlignment = VerticalAlignment.Center,
+
+                    TextWrapping = TextWrapping.Wrap,
+                    TextTrimming = TextTrimming.None
+                };
+                Grid.SetColumn(labelText, 1);
+
+                contentGrid.Children.Add(iconText);
+                contentGrid.Children.Add(labelText);
+
+                button.Content = contentGrid;
 
                 if (category == "All")
                 {
@@ -173,9 +315,27 @@ namespace ShowroomDualScreenPlayer.Windows
                     button.Style = (Style)FindResource("CategoryButtonStyle");
                 }
 
+                // ép lại sau style để đảm bảo template nhận đúng
+                button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                button.HorizontalAlignment = HorizontalAlignment.Stretch;
+
+
                 button.Click += CategoryButton_Click;
                 CategoriesPanel.Children.Add(button);
             }
+        }
+
+        // Deterministic selection of an icon from the palette based on category name.
+        private static string GetIconForCategory(string category)
+        {
+            if (string.IsNullOrEmpty(category))
+                return CategoryIcons[0];
+
+            // Use SHA256 to produce a stable hash across runs and platforms
+            using var sha = SHA256.Create();
+            var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(category));
+            int idx = Math.Abs(BitConverter.ToInt32(bytes, 0)) % CategoryIcons.Length;
+            return CategoryIcons[idx];
         }
 
         private void CategoryButton_Click(object sender, RoutedEventArgs e)
@@ -192,24 +352,83 @@ namespace ShowroomDualScreenPlayer.Windows
             }
         }
 
+        private void RefreshCategoriesButton_Click(object sender, RoutedEventArgs e)
+        {
+            // Re-scan the Videos folder and rebuild category buttons + refresh UI state.
+            LoadVideosFromSubfolders();
+            UpdateControlsState();
+        }
+
         private void FilterByCategory(string category)
         {
+            // update current category and re-apply combined filters
             _currentCategory = category;
+            ApplyFilters();
+        }
+
+        // Apply category + realtime search filters
+        private void ApplyFilters()
+        {
             _filteredVideos.Clear();
 
-            var videosToShow = category == "All"
+            var videos = _currentCategory == "All"
                 ? _allVideos
-                : _allVideos.Where(v => v.Category == category);
+                : _allVideos.Where(v => v.Category == _currentCategory);
 
-            foreach (var video in videosToShow)
+            var query = (_searchQuery ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(query))
             {
-                _filteredVideos.Add(video);
+                videos = videos.Where(v => !string.IsNullOrEmpty(v.Title) &&
+                                            v.Title.IndexOf(query, StringComparison.InvariantCultureIgnoreCase) >= 0);
+            }
+
+            foreach (var v in videos)
+            {
+                _filteredVideos.Add(v);
+            }
+
+            // keep controls in sync
+            UpdateControlsState();
+        }
+
+        // Realtime TextChanged handler (no Enter required)
+        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (sender is TextBox tb)
+            {
+                _searchQuery = tb.Text;
+                ApplyFilters();
             }
         }
 
         private void PlayButton_Click(object sender, RoutedEventArgs e)
         {
             PlaySelectedVideo();
+        }
+        private void ResumeButton_Click(object sender, RoutedEventArgs e)
+        {
+            ResumePlayback();
+        }
+
+        private void ResumePlayback()
+        {
+            if (_playerWindow != null && _playerWindow.IsLoaded)
+            {
+                _playerWindow.ResumePlayback();
+            }
+        }
+
+        private void PauseButton_Click(object sender, RoutedEventArgs e)
+        {
+            PausePlayback();
+        }
+
+        private void PausePlayback()
+        {
+            if (_playerWindow != null && _playerWindow.IsLoaded)
+            {
+                _playerWindow.PausePlayback(); // không cần nhận giá trị trả về
+            }
         }
 
         private void StopButton_Click(object sender, RoutedEventArgs e)
@@ -268,12 +487,30 @@ namespace ShowroomDualScreenPlayer.Windows
                 {
                     _playerWindow = new PlayerWindow();
                     _playerWindow.Closed += PlayerWindow_Closed;
+
+                    // Show the player first so subsequent positioning/maximize is applied to the created window
+                    _playerWindow.Show();
                 }
+
+                // Positioning should happen after the window is shown — dispatch at Loaded priority to ensure
+                _playerWindow.Dispatcher.BeginInvoke((Action)(() =>
+                {
+                    try
+                    {
+                        _playerWindow.PositionOnSecondaryScreen();
+                    }
+                    catch
+                    {
+                        // ignore positioning failures (will still try to play)
+                    }
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
 
                 bool loop = LoopCheckBox.IsChecked ?? true;
                 _playerWindow.Play(video, loop);
                 _playerWindow.SetVolume(VolumeSlider.Value);
-                _playerWindow.Show();
+
+                // Ensure the player is visible and in front on the target screen
+                try { _playerWindow.Activate(); } catch { }
 
                 NowPlayingLabel.Text = $"Now Playing: {video.Title}";
                 UpdateControlsState();
@@ -335,11 +572,117 @@ namespace ShowroomDualScreenPlayer.Windows
         private void UpdateControlsState()
         {
             bool hasVideos = _filteredVideos.Count > 0;
+            bool isPlaying = _playerWindow != null && _playerWindow.IsLoaded;
 
             PlayButton.IsEnabled = hasVideos;
             StopButton.IsEnabled = _playerWindow != null && _playerWindow.IsLoaded;
+            PauseButton.IsEnabled = isPlaying;
             NextButton.IsEnabled = hasVideos && _filteredVideos.Count > 1;
             PreviousButton.IsEnabled = hasVideos && _filteredVideos.Count > 1;
+        }
+
+        // Custom title bar handlers
+        private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ClickCount == 2)
+            {
+                // double-click toggles maximize
+                WindowState = (WindowState == WindowState.Maximized) ? WindowState.Normal : WindowState.Maximized;
+            }
+            else
+            {
+                try { DragMove(); } catch { }
+            }
+        }
+
+        private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+        private void MaximizeRestoreButton_Click(object sender, RoutedEventArgs e)
+        {
+            WindowState = (WindowState == WindowState.Maximized) ? WindowState.Normal : WindowState.Maximized;
+        }
+
+        private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+        // ScrollViewer drag-to-scroll handlers (updated to preserve focus on click)
+        private void VideoScrollViewer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            // Record mouse down position and determine whether user clicked on a ListBoxItem
+            _mouseDownPoint = e.GetPosition(VideoScrollViewer);
+
+            var original = e.OriginalSource as DependencyObject;
+            var container = ItemsControl.ContainerFromElement(VideoListBox, original) as ListBoxItem;
+
+            if (container != null)
+            {
+                // Clicked on an item: allow normal selection/focus to occur.
+                // Mark potential drag so that a real drag starts only after moving past threshold.
+                _isPotentialDrag = true;
+                _isScrollDragging = false;
+
+                // ensure the item receives keyboard focus immediately on click
+                try { container.Focus(); } catch { }
+                return;
+            }
+
+            // Clicked outside items (empty area) -> start immediate drag
+            _scrollDragStart = _mouseDownPoint;
+            _scrollStartOffset = VideoScrollViewer.VerticalOffset;
+            VideoScrollViewer.CaptureMouse();
+            _isScrollDragging = true;
+            _isPotentialDrag = false;
+            e.Handled = true;
+        }
+
+        private void VideoScrollViewer_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            var current = e.GetPosition(VideoScrollViewer);
+
+            // If user clicked on an item, only start drag after movement > threshold to avoid stealing focus
+            if (_isPotentialDrag && !_isScrollDragging)
+            {
+                var delta = current - _mouseDownPoint;
+                if (Math.Abs(delta.Y) > DragThreshold || Math.Abs(delta.X) > DragThreshold)
+                {
+                    // start dragging now
+                    _isScrollDragging = true;
+                    _isPotentialDrag = false;
+                    _scrollDragStart = _mouseDownPoint;
+                    _scrollStartOffset = VideoScrollViewer.VerticalOffset;
+                    VideoScrollViewer.CaptureMouse();
+                }
+            }
+
+            if (!_isScrollDragging) return;
+
+            double deltaY = current.Y - _scrollDragStart.Y;
+            double newOffset = _scrollStartOffset - deltaY;
+            VideoScrollViewer.ScrollToVerticalOffset(newOffset);
+            e.Handled = true;
+        }
+
+        private void VideoScrollViewer_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_isScrollDragging)
+            {
+                _isScrollDragging = false;
+                VideoScrollViewer.ReleaseMouseCapture();
+                e.Handled = true;
+            }
+
+            // Reset potential drag flag after mouse up
+            _isPotentialDrag = false;
+        }
+
+        private void VideoScrollViewer_MouseLeave(object sender, MouseEventArgs e)
+        {
+            if (_isScrollDragging)
+            {
+                _isScrollDragging = false;
+                VideoScrollViewer.ReleaseMouseCapture();
+            }
+
+            _isPotentialDrag = false;
         }
 
         protected override void OnClosed(EventArgs e)
@@ -347,5 +690,86 @@ namespace ShowroomDualScreenPlayer.Windows
             StopPlayback();
             base.OnClosed(e);
         }
+        private void PositionTimer_Tick(object? sender, EventArgs e)
+        {
+            if (_playerWindow == null || !_playerWindow.IsLoaded)
+            {
+                SetProgressUnavailable();
+                return;
+            }
+
+            var duration = _playerWindow.GetNaturalDuration();
+            if (duration == null || duration.Value.TotalSeconds <= 0)
+            {
+                SetProgressUnavailable();
+                return;
+            }
+
+            PositionSlider.IsEnabled = true;
+            PositionSlider.Maximum = duration.Value.TotalSeconds;
+
+            if (!_isUserScrubbing)
+            {
+                var pos = _playerWindow.GetPosition();
+                var safeSec = Math.Max(0, Math.Min(pos.TotalSeconds, PositionSlider.Maximum));
+                PositionSlider.Value = safeSec;
+
+                PositionTimeText.Text = $"{FormatTime(pos)} / {FormatTime(duration.Value)}";
+            }
+        }
+
+        private void SetProgressUnavailable()
+        {
+            PositionSlider.IsEnabled = false;
+            PositionSlider.Minimum = 0;
+            PositionSlider.Maximum = 1;
+            PositionSlider.Value = 0;
+            PositionTimeText.Text = "--:-- / --:--";
+        }
+
+        private static string FormatTime(TimeSpan t)
+        {
+            if (t.TotalHours >= 1)
+                return t.ToString(@"hh\:mm\:ss");
+            return t.ToString(@"mm\:ss");
+        }
+        private void PositionSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            _isUserScrubbing = true;
+        }
+
+        private void PositionSlider_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            CommitSeekFromSlider();
+            _isUserScrubbing = false;
+        }
+
+        private void PositionSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!_isUserScrubbing) return;
+
+            if (_playerWindow == null || !_playerWindow.IsLoaded) return;
+
+            var duration = _playerWindow.GetNaturalDuration();
+            if (duration == null) return;
+
+            var previewPos = TimeSpan.FromSeconds(PositionSlider.Value);
+            PositionTimeText.Text = $"{FormatTime(previewPos)} / {FormatTime(duration.Value)}";
+        }
+
+        private void CommitSeekFromSlider()
+        {
+            if (_playerWindow == null || !_playerWindow.IsLoaded) return;
+
+            var duration = _playerWindow.GetNaturalDuration();
+            if (duration == null) return;
+
+            var newPos = TimeSpan.FromSeconds(PositionSlider.Value);
+            _playerWindow.Seek(newPos);
+
+            // cập nhật label ngay để tránh cảm giác trễ
+            PositionTimeText.Text = $"{FormatTime(newPos)} / {FormatTime(duration.Value)}";
+        }
+
     }
 }

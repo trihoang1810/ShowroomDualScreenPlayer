@@ -3,6 +3,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              StartupUri="Windows/ControllerWindow.xaml">
     <Application.Resources>
-        
+        <!-- Cosmic pastel purple gradient moved here so StaticResource is available at parse time -->
+        <LinearGradientBrush x:Key="CosmicGradientBrush" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#2b0b3b" Offset="0.0"/>
+            <GradientStop Color="#5a1f6a" Offset="0.35"/>
+            <GradientStop Color="#8a57b8" Offset="0.65"/>
+            <GradientStop Color="#d4b3ff" Offset="1.0"/>
+        </LinearGradientBrush>
     </Application.Resources>
 </Application>
