@@ -9,7 +9,9 @@
         WindowState="Maximized"
         Height="800" Width="1400"
         Background="{DynamicResource CosmicGradientBrush}"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        Icon="/Images/App.png"
+        ShowInTaskbar="True">
     <Window.Resources>
         <conv:FileIconConverter x:Key="FileIconConverter"/>
 
@@ -142,31 +144,73 @@
             <Setter Property="FontWeight" Value="Normal"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type Button}">
                         <Border Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}"
-                                CornerRadius="6"
-                                Margin="8,0">
+                        Padding="{TemplateBinding Padding}"
+                        CornerRadius="6"
+                        Margin="8,0">
                             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" 
-                                            VerticalAlignment="Center"/>
+                                      VerticalAlignment="Center"/>
                         </Border>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="#0f0f0f"/>
                     <Setter Property="Foreground" Value="#E6F7FF"/>
                 </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="Background" Value="#0f0f0f"/>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#131313"/>
+                </Trigger>
             </Style.Triggers>
         </Style>
 
-        <Style x:Key="SelectedCategoryButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource CategoryButtonStyle}">
+        <Style x:Key="SelectedCategoryButtonStyle"
+       TargetType="{x:Type Button}"
+       BasedOn="{StaticResource CategoryButtonStyle}">
             <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+
+            <Style.Triggers>
+                <!-- Giữ nền xanh kể cả hover -->
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Trigger>
+
+                <!-- Giữ nền xanh kể cả focus -->
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Trigger>
+
+                <!-- Giữ cảm giác nhấn vẫn trong tone xanh -->
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background">
+                        <Setter.Value>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#00B8FF" Offset="0.0"/>
+                                <GradientStop Color="#0097E0" Offset="1.0"/>
+                            </LinearGradientBrush>
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="ControlButtonStyle" TargetType="{x:Type Button}">
@@ -217,12 +261,12 @@
             Margin="8">
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SidebarColumn" Width="280"/>
+                <ColumnDefinition x:Name="SidebarColumn" Width="350"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
             <!-- Sidebar -->
-            <Border Grid.Column="0" Background="{StaticResource SoftPanelBrush}" BorderBrush="#1f1f1f" BorderThickness="0,0,1,0" CornerRadius="8">
+            <Border Grid.Column="0" Background="{DynamicResource OverlayBrush}" BorderBrush="#1f1f1f" BorderThickness="0,0,1,0" CornerRadius="8">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="80"/>
@@ -232,18 +276,12 @@
 
                     <!-- Logo and Hamburger -->
                     <Grid Grid.Row="0" Margin="15,0">
-                        <Button x:Name="HamburgerButton"
-                                Style="{StaticResource HamburgerButtonStyle}"
-                                HorizontalAlignment="Left"
-                                Click="HamburgerButton_Click">
-                            <TextBlock Text="☰" FontSize="24" Foreground="White"/>
-                        </Button>
 
                         <!-- LOGO -->
                         <StackPanel x:Name="LogoPanel" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <Image Source="/Images/DAIKIN_logo.png" 
-                                   Height="40" 
-                                   Margin="45,0,0,0"
+                                   Height="60" 
+                                   Margin="0,0,0,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                         </StackPanel>
                     </Grid>
@@ -275,10 +313,22 @@
                     </Grid>
 
                     <!-- Categories List -->
-                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer Grid.Row="2"
+               x:Name="CategoryScrollViewer"
+               VerticalScrollBarVisibility="Auto"
+               HorizontalScrollBarVisibility="Disabled"
+               Background="Transparent"
+               PanningMode="VerticalOnly">
+                        <ScrollViewer.Resources>
+                            <Style TargetType="{x:Type ScrollBar}">
+                                <Setter Property="Width" Value="28"/>
+                                <!-- tăng cho dễ chạm -->
+                            </Style>
+                        </ScrollViewer.Resources>
+
                         <StackPanel x:Name="CategoriesPanel"
-                                    Margin="0,0,0,10"
-                                    HorizontalAlignment="Stretch"/>
+                 Margin="0,0,0,10"
+                 HorizontalAlignment="Stretch"/>
                     </ScrollViewer>
 
                 </Grid>
@@ -341,7 +391,7 @@
                                  Margin="12,10"
                                  VerticalAlignment="Center"
                                  Background="White"
-                                 Foreground="White"
+                                 Foreground="Black"
                                  Padding="8,4"
                                  ToolTip="Type to filter videos (realtime)"
                                  TextChanged="SearchBox_TextChanged"
@@ -363,21 +413,24 @@
 
                 <!-- Video Grid -->
                 <ScrollViewer Grid.Row="2" 
-                             x:Name="VideoScrollViewer"
-                             VerticalScrollBarVisibility="Auto"
-                             Background="Transparent"
-                             Padding="20,20,20,0"
-                             PreviewMouseLeftButtonDown="VideoScrollViewer_PreviewMouseLeftButtonDown"
-                             PreviewMouseMove="VideoScrollViewer_PreviewMouseMove"
-                             PreviewMouseLeftButtonUp="VideoScrollViewer_PreviewMouseLeftButtonUp"
-                             MouseLeave="VideoScrollViewer_MouseLeave">
+              x:Name="VideoScrollViewer"
+              VerticalScrollBarVisibility="Auto"
+              HorizontalScrollBarVisibility="Disabled"
+              Background="Transparent"
+              Padding="20,20,20,0">
+                    <ScrollViewer.Resources>
+                        <Style TargetType="{x:Type ScrollBar}">
+                            <Setter Property="Width" Value="28"/>
+                            <!-- tăng cho dễ chạm -->
+                        </Style>
+                    </ScrollViewer.Resources>
                     <ListBox x:Name="VideoListBox"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             MouseDoubleClick="VideoListBox_MouseDoubleClick"
-                             SelectionChanged="VideoListBox_SelectionChanged"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             Focusable="True">
+             Background="Transparent"
+             BorderThickness="0"
+             MouseDoubleClick="VideoListBox_MouseDoubleClick"
+             SelectionChanged="VideoListBox_SelectionChanged"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+             Focusable="True">
                         <ListBox.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <WrapPanel HorizontalAlignment="Center"/>
@@ -396,6 +449,7 @@
                                 </Setter>
                             </Style>
                         </ListBox.ItemContainerStyle>
+
 
                         <ListBox.ItemTemplate>
                             <DataTemplate>
@@ -556,7 +610,8 @@
                                       FontSize="14"
                                       VerticalAlignment="Center"
                                       Margin="0,0,40,0"
-                                      IsChecked="True"/>
+                                      IsChecked="False"
+                                      Click="LoopCheckBox_Click"/>
                             <TextBlock Text="🔊  Volume:" 
                                        Foreground="#e7dffb" 
                                        FontSize="14"
@@ -601,7 +656,7 @@
                         </StackPanel>
                         <!-- Version / Credits bottom-right -->
                         <TextBlock Grid.Row="1"
-                                   Text="v1.0.0 • Created by Tri Hoang"
+                                   Text="v1.0.11 • Created by Tri Hoang"
                                    FontSize="11"
                                    Foreground="{StaticResource VersionTextBrush}"
                                    Opacity="0.9" Margin="861,28,0,-24" HorizontalAlignment="Left"/>

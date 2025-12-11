@@ -37,16 +37,33 @@ namespace ShowroomDualScreenPlayer.Windows
         private Point _scrollDragStart;
         private double _scrollStartOffset;
 
-        // New: support for distinguishing click vs drag
-        private bool _isPotentialDrag = false;
-        private Point _mouseDownPoint;
         private const double DragThreshold = 4.0; // pixels
+
+        // Touch drag-to-scroll
+        private bool _isTouchDragging = false;
+        private TouchDevice? _activeTouch;
+        private Point _touchStartPoint;
+        private double _touchStartOffset;
+
+        // CATEGORY: drag-to-scroll bằng chuột
+        private bool _isCategoryScrollDragging = false;
+        private bool _isCategoryPotentialDrag = false;
+        private Point _categoryMouseDownPoint;
+        private Point _categoryScrollDragStart;
+        private double _categoryScrollStartOffset;
+
+
+        // CATEGORY: drag-to-scroll bằng touch
+        private bool _isCategoryTouchDragging = false;
+        private TouchDevice? _activeCategoryTouch;
+        private Point _categoryTouchStartPoint;
+        private double _categoryTouchStartOffset;
 
         // Deterministic emoji/icon palette for category representation
         private static readonly string[] CategoryIcons = new[]
         {
             "🎬","📁","📺","🎵","🔧","🛠️","🏷️","🌟","🌈","🌀",
-            "🛰️","🧭","🔔","📷","🎯","🔋","💡","🧩","🗂️"
+            "🛰️","🧭","🔔","📷","🎯","🔋","💡","🧩","🗂️","✇","❆","❁"
         };
 
         public ControllerWindow()
@@ -91,6 +108,12 @@ namespace ShowroomDualScreenPlayer.Windows
                 return;
             }
 
+            // 2) Load video + categories
+            LoadVideosFromSubfolders();
+            UpdateControlsState();
+
+            // 3) NEW: Tự động play video đầu tiên nếu có video
+            AutoPlayFirstVideo();
             _allVideos = new ObservableCollection<VideoItem>();
             _filteredVideos = new ObservableCollection<VideoItem>();
             _categories = new List<string>();
@@ -488,7 +511,9 @@ namespace ShowroomDualScreenPlayer.Windows
                     _playerWindow = new PlayerWindow();
                     _playerWindow.Closed += PlayerWindow_Closed;
 
-                    // Show the player first so subsequent positioning/maximize is applied to the created window
+                    // NEW: đăng ký event báo hết video
+                    _playerWindow.PlaybackEnded += PlayerWindow_PlaybackEnded;
+
                     _playerWindow.Show();
                 }
 
@@ -507,7 +532,9 @@ namespace ShowroomDualScreenPlayer.Windows
 
                 bool loop = LoopCheckBox.IsChecked ?? true;
                 _playerWindow.Play(video, loop);
+                _playerWindow.SetLoop(loop); // tùy, có thể bỏ vì Play đã set rồi nhưng giữ cho rõ ràng
                 _playerWindow.SetVolume(VolumeSlider.Value);
+
 
                 // Ensure the player is visible and in front on the target screen
                 try { _playerWindow.Activate(); } catch { }
@@ -523,7 +550,30 @@ namespace ShowroomDualScreenPlayer.Windows
                                 MessageBoxImage.Error);
             }
         }
+        private void LoopCheckBox_Click(object sender, RoutedEventArgs e)
+        {
+            if (_playerWindow != null && _playerWindow.IsLoaded)
+            {
+                bool loop = LoopCheckBox.IsChecked == true;
+                _playerWindow.SetLoop(loop);
+            }
+        }
+        private void PlayerWindow_PlaybackEnded(object? sender, EventArgs e)
+        {
+            // Đảm bảo chạy trên UI thread của controller
+            Dispatcher.Invoke(() =>
+            {
+                // Không có video hoặc chỉ có 1 video thì dừng hẳn
+                if (_filteredVideos == null || _filteredVideos.Count <= 1)
+                {
+                    NowPlayingLabel.Text = "No video playing";
+                    return;
+                }
 
+                // Auto-play next theo đúng logic PlayNext hiện tại
+                PlayNext();
+            });
+        }
         private void PlayerWindow_Closed(object? sender, EventArgs e)
         {
             _playerWindow = null;
@@ -607,83 +657,52 @@ namespace ShowroomDualScreenPlayer.Windows
         // ScrollViewer drag-to-scroll handlers (updated to preserve focus on click)
         private void VideoScrollViewer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            // Record mouse down position and determine whether user clicked on a ListBoxItem
-            _mouseDownPoint = e.GetPosition(VideoScrollViewer);
-
+            // Nếu click trúng vào một ListBoxItem (tile video) -> để ListBox xử lý chọn, KHÔNG drag
             var original = e.OriginalSource as DependencyObject;
             var container = ItemsControl.ContainerFromElement(VideoListBox, original) as ListBoxItem;
-
             if (container != null)
             {
-                // Clicked on an item: allow normal selection/focus to occur.
-                // Mark potential drag so that a real drag starts only after moving past threshold.
-                _isPotentialDrag = true;
-                _isScrollDragging = false;
-
-                // ensure the item receives keyboard focus immediately on click
-                try { container.Focus(); } catch { }
+                // Không set e.Handled, không capture -> click bình thường (chuột hoặc touch)
                 return;
             }
 
-            // Clicked outside items (empty area) -> start immediate drag
-            _scrollDragStart = _mouseDownPoint;
+            // Click vùng trống -> bắt đầu drag scroll
+            _scrollDragStart = e.GetPosition(VideoScrollViewer);
             _scrollStartOffset = VideoScrollViewer.VerticalOffset;
-            VideoScrollViewer.CaptureMouse();
             _isScrollDragging = true;
-            _isPotentialDrag = false;
+            VideoScrollViewer.CaptureMouse();
             e.Handled = true;
         }
 
         private void VideoScrollViewer_PreviewMouseMove(object sender, MouseEventArgs e)
         {
-            var current = e.GetPosition(VideoScrollViewer);
-
-            // If user clicked on an item, only start drag after movement > threshold to avoid stealing focus
-            if (_isPotentialDrag && !_isScrollDragging)
-            {
-                var delta = current - _mouseDownPoint;
-                if (Math.Abs(delta.Y) > DragThreshold || Math.Abs(delta.X) > DragThreshold)
-                {
-                    // start dragging now
-                    _isScrollDragging = true;
-                    _isPotentialDrag = false;
-                    _scrollDragStart = _mouseDownPoint;
-                    _scrollStartOffset = VideoScrollViewer.VerticalOffset;
-                    VideoScrollViewer.CaptureMouse();
-                }
-            }
-
             if (!_isScrollDragging) return;
 
+            var current = e.GetPosition(VideoScrollViewer);
             double deltaY = current.Y - _scrollDragStart.Y;
             double newOffset = _scrollStartOffset - deltaY;
+
             VideoScrollViewer.ScrollToVerticalOffset(newOffset);
             e.Handled = true;
         }
 
         private void VideoScrollViewer_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
-            if (_isScrollDragging)
-            {
-                _isScrollDragging = false;
-                VideoScrollViewer.ReleaseMouseCapture();
-                e.Handled = true;
-            }
+            if (!_isScrollDragging) return;
 
-            // Reset potential drag flag after mouse up
-            _isPotentialDrag = false;
+            _isScrollDragging = false;
+            VideoScrollViewer.ReleaseMouseCapture();
+            e.Handled = true;
         }
 
         private void VideoScrollViewer_MouseLeave(object sender, MouseEventArgs e)
         {
-            if (_isScrollDragging)
-            {
-                _isScrollDragging = false;
-                VideoScrollViewer.ReleaseMouseCapture();
-            }
+            if (!_isScrollDragging) return;
 
-            _isPotentialDrag = false;
+            _isScrollDragging = false;
+            VideoScrollViewer.ReleaseMouseCapture();
         }
+
 
         protected override void OnClosed(EventArgs e)
         {
@@ -769,6 +788,165 @@ namespace ShowroomDualScreenPlayer.Windows
 
             // cập nhật label ngay để tránh cảm giác trễ
             PositionTimeText.Text = $"{FormatTime(newPos)} / {FormatTime(duration.Value)}";
+        }
+        private void VideoScrollViewer_TouchDown(object sender, TouchEventArgs e)
+        {
+            _activeTouch = e.TouchDevice;
+            _touchStartPoint = e.GetTouchPoint(VideoScrollViewer).Position;
+            _touchStartOffset = VideoScrollViewer.VerticalOffset;
+            _isTouchDragging = false;
+        }
+
+        private void VideoScrollViewer_TouchMove(object sender, TouchEventArgs e)
+        {
+            if (_activeTouch == null || e.TouchDevice != _activeTouch)
+                return;
+
+            var currentPoint = e.GetTouchPoint(VideoScrollViewer).Position;
+            var deltaY = currentPoint.Y - _touchStartPoint.Y;
+
+            // Nếu chưa đủ xa thì coi như tap, không cuộn
+            if (!_isTouchDragging)
+            {
+                if (Math.Abs(deltaY) < DragThreshold)
+                    return;
+
+                _isTouchDragging = true;
+            }
+
+            var newOffset = _touchStartOffset - deltaY;
+            VideoScrollViewer.ScrollToVerticalOffset(newOffset);
+            e.Handled = true;   // đánh dấu là đã xử lý cuộn bằng touch
+        }
+
+        private void VideoScrollViewer_TouchUp(object sender, TouchEventArgs e)
+        {
+            if (_activeTouch != null && e.TouchDevice == _activeTouch)
+            {
+                if (_isTouchDragging)
+                {
+                    // kết thúc một lần kéo – đã cuộn rồi nên mark handled
+                    e.Handled = true;
+                }
+
+                _activeTouch = null;
+                _isTouchDragging = false;
+            }
+        }
+        private static T? FindAncestor<T>(DependencyObject current) where T : DependencyObject
+        {
+            while (current != null)
+            {
+                if (current is T t) return t;
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return null;
+        }
+
+        private void CategoryScrollViewer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            var original = e.OriginalSource as DependencyObject;
+            // Nếu click trúng Button category -> để Button xử lý Click, không drag
+            var button = FindAncestor<Button>(original);
+            if (button != null)
+            {
+                // Cho phép bình thường: tap = chọn category
+                return;
+            }
+
+            // Click vùng trống -> bắt đầu drag scroll
+            _categoryScrollDragStart = e.GetPosition(CategoryScrollViewer);
+            _categoryScrollStartOffset = CategoryScrollViewer.VerticalOffset;
+            _isCategoryScrollDragging = true;
+            CategoryScrollViewer.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void CategoryScrollViewer_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_isCategoryScrollDragging) return;
+
+            var current = e.GetPosition(CategoryScrollViewer);
+            double deltaY = current.Y - _categoryScrollDragStart.Y;
+            double newOffset = _categoryScrollStartOffset - deltaY;
+
+            CategoryScrollViewer.ScrollToVerticalOffset(newOffset);
+            e.Handled = true;
+        }
+
+        private void CategoryScrollViewer_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isCategoryScrollDragging) return;
+
+            _isCategoryScrollDragging = false;
+            CategoryScrollViewer.ReleaseMouseCapture();
+            e.Handled = true;
+        }
+
+        private void CategoryScrollViewer_MouseLeave(object sender, MouseEventArgs e)
+        {
+            if (!_isCategoryScrollDragging) return;
+
+            _isCategoryScrollDragging = false;
+            CategoryScrollViewer.ReleaseMouseCapture();
+        }
+
+
+        private void CategoryScrollViewer_TouchDown(object sender, TouchEventArgs e)
+        {
+            _activeCategoryTouch = e.TouchDevice;
+            _categoryTouchStartPoint = e.GetTouchPoint(CategoryScrollViewer).Position;
+            _categoryTouchStartOffset = CategoryScrollViewer.VerticalOffset;
+            _isCategoryTouchDragging = false;
+        }
+
+        private void CategoryScrollViewer_TouchMove(object sender, TouchEventArgs e)
+        {
+            if (_activeCategoryTouch == null || e.TouchDevice != _activeCategoryTouch)
+                return;
+
+            var currentPoint = e.GetTouchPoint(CategoryScrollViewer).Position;
+            var deltaY = currentPoint.Y - _categoryTouchStartPoint.Y;
+
+            // Chưa kéo đủ xa: coi là tap -> để Button xử lý click
+            if (!_isCategoryTouchDragging)
+            {
+                if (Math.Abs(deltaY) < DragThreshold)
+                    return;
+
+                _isCategoryTouchDragging = true;
+            }
+
+            var newOffset = _categoryTouchStartOffset - deltaY;
+            CategoryScrollViewer.ScrollToVerticalOffset(newOffset);
+            e.Handled = true;  // đã cuộn => không click nút nữa
+        }
+
+        private void CategoryScrollViewer_TouchUp(object sender, TouchEventArgs e)
+        {
+            if (_activeCategoryTouch != null && e.TouchDevice == _activeCategoryTouch)
+            {
+                if (_isCategoryTouchDragging)
+                {
+                    // kết thúc một lần kéo
+                    e.Handled = true;
+                }
+
+                _activeCategoryTouch = null;
+                _isCategoryTouchDragging = false;
+            }
+        }
+        private void AutoPlayFirstVideo()
+        {
+            if (_filteredVideos == null || _filteredVideos.Count == 0)
+                return;
+
+            // Chọn phần tử đầu tiên trong danh sách đang được filter
+            _currentIndex = 0;
+            VideoListBox.SelectedIndex = 0;
+
+            var firstVideo = _filteredVideos[0];
+            PlayVideo(firstVideo);   // dùng lại hàm PlayVideo bạn đã có
         }
 
     }

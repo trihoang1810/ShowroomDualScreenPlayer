@@ -1,7 +1,6 @@
 <Application x:Class="ShowroomDualScreenPlayer.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             StartupUri="Windows/ControllerWindow.xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <!-- Cosmic pastel purple gradient moved here so StaticResource is available at parse time -->
         <LinearGradientBrush x:Key="CosmicGradientBrush" StartPoint="0,0" EndPoint="1,1">

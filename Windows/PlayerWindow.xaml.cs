@@ -11,6 +11,8 @@ namespace ShowroomDualScreenPlayer.Windows
         private bool _loopEnabled;
         private VideoItem? _currentVideo;
 
+        // NEW: event báo cho controller biết là video đã kết thúc
+        public event EventHandler? PlaybackEnded;
         private readonly bool _debugUi;
 
         public PlayerWindow(bool debugUi = false)
@@ -22,7 +24,10 @@ namespace ShowroomDualScreenPlayer.Windows
             ApplyWindowMode();
             PositionOnSecondaryScreen();
         }
-
+        public void SetLoop(bool enabled)
+        {
+            _loopEnabled = enabled;
+        }
         private void ApplyWindowMode()
         {
             if (_debugUi)
@@ -108,6 +113,7 @@ namespace ShowroomDualScreenPlayer.Windows
                 _loopEnabled = loop;
 
                 MediaPlayer.Source = new Uri(item.Path, UriKind.Absolute);
+                MediaPlayer.Position = TimeSpan.Zero;
                 MediaPlayer.Play();
             }
             catch (Exception ex)
@@ -143,12 +149,15 @@ namespace ShowroomDualScreenPlayer.Windows
         {
             if (_loopEnabled && _currentVideo != null)
             {
+                // Loop cùng một video
                 MediaPlayer.Position = TimeSpan.Zero;
                 MediaPlayer.Play();
             }
             else
             {
+                // Dừng video hiện tại, sau đó báo cho ControllerWindow
                 StopPlayback();
+                PlaybackEnded?.Invoke(this, EventArgs.Empty);
             }
         }
 

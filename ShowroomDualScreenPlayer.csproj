@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -10,6 +10,7 @@
     <ItemGroup>
 		<Resource Include="Images\DAIKIN_logo.png" />
 		<Resource Include="Images\video_default.jpg" />
+        <Resource Include="Images\App.png" />
+		<Resource Include="Images\IntroLogo.png"/>
 	</ItemGroup>
-
 </Project>
