@@ -9,10 +9,21 @@ namespace ShowroomDualScreenPlayer.Models
 {
     public class VideoItem : INotifyPropertyChanged
     {
+        public string EnglishTitle { get; set; } = string.Empty;
+        public string VietnameseTitle { get; set; } = string.Empty;
         private string _title = string.Empty;
         private string _path = string.Empty;
         private string _category = string.Empty;
         private BitmapImage? _thumbnail;
+
+        // NEW: giữ thứ tự file theo số đầu dòng (1., 2., 3.…)
+        private int _orderIndex = int.MaxValue;
+
+        // NEW: tiêu đề gốc tiếng Anh (để map với CSV, không remove số)
+        private string _englishTitle = string.Empty;
+
+        // NEW: tiêu đề tiếng Việt (nếu muốn giữ cache lại)
+        private string _vietnameseTitle = string.Empty;
 
         public string Title
         {
@@ -66,6 +77,19 @@ namespace ShowroomDualScreenPlayer.Models
             }
         }
 
+        public int OrderIndex
+        {
+            get => _orderIndex;
+            set
+            {
+                if (_orderIndex != value)
+                {
+                    _orderIndex = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
         public event PropertyChangedEventHandler? PropertyChanged;
 
         protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
@@ -77,7 +101,6 @@ namespace ShowroomDualScreenPlayer.Models
         {
             try
             {
-                // Tim file anh cung ten voi video
                 string directory = System.IO.Path.GetDirectoryName(_path) ?? string.Empty;
                 string fileNameWithoutExtension = System.IO.Path.GetFileNameWithoutExtension(_path);
 
@@ -94,8 +117,6 @@ namespace ShowroomDualScreenPlayer.Models
                     }
                 }
 
-                // Fallback: nếu không tìm thấy thumbnail cùng tên, thử dùng "video_default.jpg"
-                // Tìm theo thứ tự: cùng thư mục video -> exe root -> exe root/Images
                 var baseDirectory = System.AppDomain.CurrentDomain.BaseDirectory ?? string.Empty;
                 var fallbackCandidates = new[]
                 {
@@ -114,7 +135,6 @@ namespace ShowroomDualScreenPlayer.Models
                     }
                 }
 
-                // Also try pack:// URIs if the image is included as a Resource in the project
                 var packUris = new[]
                 {
                     "pack://application:,,,/video_default.jpg",
@@ -140,17 +160,14 @@ namespace ShowroomDualScreenPlayer.Models
                     catch (Exception ex)
                     {
                         Debug.WriteLine($"Failed to load pack URI {uriString}: {ex.Message}");
-                        // continue to next candidate
                     }
                 }
 
-                // Nếu vẫn không thấy, để Thumbnail là null (UI có thể hiển thị icon mặc định khác)
                 Debug.WriteLine("No thumbnail found; leaving Thumbnail null.");
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"LoadThumbnail failed: {ex.Message}");
-                // If thumbnail loading fails, leave it null
             }
         }
 
@@ -162,9 +179,9 @@ namespace ShowroomDualScreenPlayer.Models
                 bitmap.BeginInit();
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
                 bitmap.UriSource = new Uri(path, UriKind.Absolute);
-                bitmap.DecodePixelWidth = 200; // Optimize thumbnail size
+                bitmap.DecodePixelWidth = 200;
                 bitmap.EndInit();
-                bitmap.Freeze(); // Make it cross-thread accessible
+                bitmap.Freeze();
                 return bitmap;
             }
             catch (Exception ex)

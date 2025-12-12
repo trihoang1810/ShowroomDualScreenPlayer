@@ -212,7 +212,36 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
-
+        <Style x:Key="LanguageToggleButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#E6F7FF"/>
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="Padding" Value="16,8"/>
+            <Setter Property="Margin" Value="18,0,0,0"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="18"
+                        Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#151515"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="ControlButtonStyle" TargetType="{x:Type Button}">
             <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
             <Setter Property="Foreground" Value="White"/>
@@ -601,6 +630,11 @@
                                     Content="⏭  Next" 
                                     Style="{StaticResource ControlButtonStyle}"
                                     Click="NextButton_Click"/>
+                            <Button x:Name="LanguageToggleButton"
+        Content="EN"
+        Style="{StaticResource LanguageToggleButtonStyle}"
+        Click="LanguageToggleButton_Click"/>
+
                         </StackPanel>
                         <!-- Loop and Volume Controls -->
                         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center">

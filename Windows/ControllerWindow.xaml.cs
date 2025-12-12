@@ -13,8 +13,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 
 namespace ShowroomDualScreenPlayer.Windows
 {
@@ -59,6 +59,14 @@ namespace ShowroomDualScreenPlayer.Windows
         private Point _categoryTouchStartPoint;
         private double _categoryTouchStartOffset;
 
+        // Bật/tắt hiển thị tên tiếng Việt
+        private bool _useVietnameseTitles = false;
+
+        // Bảng dịch ENG -> VIE đọc từ TextList.csv
+        private readonly Dictionary<string, string> _titleTranslations =
+        new Dictionary<string, string>(StringComparer.InvariantCultureIgnoreCase);
+
+
         // Deterministic emoji/icon palette for category representation
         private static readonly string[] CategoryIcons = new[]
         {
@@ -79,8 +87,14 @@ namespace ShowroomDualScreenPlayer.Windows
             _filteredVideos = new ObservableCollection<VideoItem>();
             _categories = new List<string>();
             VideoListBox.ItemsSource = _filteredVideos;
+            // Đọc file TextList/TextList.csv
+            Debug.WriteLine("[Controller] Before LoadTitleTranslations");
+            LoadTitleTranslations();
+            Debug.WriteLine("[Controller] After LoadTitleTranslations");
             LoadVideosFromSubfolders();
             UpdateControlsState();
+            UpdateLanguageToggleVisual();
+            Debug.WriteLine("[Controller] Constructor end");
             // KIỂM TRA MÀN HÌNH THỨ 2 NGAY KHI KHỞI ĐỘNG
             if (!CheckSecondScreen())
             {
@@ -108,18 +122,14 @@ namespace ShowroomDualScreenPlayer.Windows
                 return;
             }
 
-            // 2) Load video + categories
-            LoadVideosFromSubfolders();
-            UpdateControlsState();
 
-            // 3) NEW: Tự động play video đầu tiên nếu có video
+            // Tự động play video đầu tiên nếu có video
             AutoPlayFirstVideo();
             _allVideos = new ObservableCollection<VideoItem>();
             _filteredVideos = new ObservableCollection<VideoItem>();
             _categories = new List<string>();
             VideoListBox.ItemsSource = _filteredVideos;
-            LoadVideosFromSubfolders();
-            UpdateControlsState();
+
         }
 
         private bool CheckSecondScreen()
@@ -244,15 +254,34 @@ namespace ShowroomDualScreenPlayer.Windows
 
                     foreach (var file in videoFiles)
                     {
+                        string englishTitle = Path.GetFileNameWithoutExtension(file);
+
                         var videoItem = new VideoItem
                         {
-                            Title = Path.GetFileNameWithoutExtension(file),
                             Path = file,
-                            Category = categoryName
+                            Category = categoryName,
+                            EnglishTitle = englishTitle,   // lưu lại bản gốc EN
+                            Title = englishTitle,   // lúc khởi động hiển thị EN
+                            VietnameseTitle = string.Empty   // sẽ gán bên dưới nếu có
                         };
+
+                        // Map sang dictionary CSV
+                        string key = NormalizeTitleKey(englishTitle);
+
+                        string viTitle;
+                        bool hasTrans = _titleTranslations.TryGetValue(key, out viTitle);
+                        if (hasTrans)
+                        {
+                            videoItem.VietnameseTitle = viTitle;
+                        }
+
+                        Debug.WriteLine($"[VideoLoad] File='{file}' | EN='{englishTitle}' | key='{key}' | hasTrans={hasTrans}");
+
                         videoItem.LoadThumbnail();
                         _allVideos.Add(videoItem);
                     }
+
+
                 }
 
                 CreateCategoryButtons();
@@ -394,7 +423,7 @@ namespace ShowroomDualScreenPlayer.Windows
         {
             _filteredVideos.Clear();
 
-            var videos = _currentCategory == "All"
+            IEnumerable<VideoItem> videos = _currentCategory == "All"
                 ? _allVideos
                 : _allVideos.Where(v => v.Category == _currentCategory);
 
@@ -402,17 +431,18 @@ namespace ShowroomDualScreenPlayer.Windows
             if (!string.IsNullOrEmpty(query))
             {
                 videos = videos.Where(v => !string.IsNullOrEmpty(v.Title) &&
-                                            v.Title.IndexOf(query, StringComparison.InvariantCultureIgnoreCase) >= 0);
+                                           v.Title.IndexOf(query, StringComparison.InvariantCultureIgnoreCase) >= 0);
             }
 
-            foreach (var v in videos)
+            // KHÔNG dùng OrderIndex nữa
+            foreach (var v in videos.OrderBy(v => v.Title, StringComparer.InvariantCultureIgnoreCase))
             {
                 _filteredVideos.Add(v);
             }
 
-            // keep controls in sync
             UpdateControlsState();
         }
+
 
         // Realtime TextChanged handler (no Enter required)
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -948,6 +978,141 @@ namespace ShowroomDualScreenPlayer.Windows
             var firstVideo = _filteredVideos[0];
             PlayVideo(firstVideo);   // dùng lại hàm PlayVideo bạn đã có
         }
+        private static string NormalizeTitleKey(string? title)
+        {
+            if (string.IsNullOrWhiteSpace(title))
+                return string.Empty;
+
+            title = title.Trim();
+
+            var sb = new StringBuilder();
+            foreach (char c in title)
+            {
+                if (char.IsLetterOrDigit(c))
+                {
+                    sb.Append(char.ToLowerInvariant(c));
+                }
+            }
+            return sb.ToString();
+        }
+
+
+
+        private void LoadTitleTranslations()
+        {
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string textListFolder = Path.Combine(baseDir, "TextList");
+                string csvPath = Path.Combine(textListFolder, "TextList.csv");
+
+                Debug.WriteLine($"[TextList] Looking for: {csvPath}");
+                if (!File.Exists(csvPath))
+                {
+                    Debug.WriteLine("[TextList] File not found.");
+                    return;
+                }
+
+                var lines = File.ReadAllLines(csvPath, Encoding.UTF8);
+                Debug.WriteLine($"[TextList] Total lines (including header): {lines.Length}");
+                if (lines.Length <= 1)
+                {
+                    Debug.WriteLine("[TextList] No data lines.");
+                    return;
+                }
+
+                var headerParts = lines[0].Split(',');
+                int engIndex = Array.FindIndex(headerParts,
+                    h => string.Equals(h.Trim(), "ENG", StringComparison.InvariantCultureIgnoreCase));
+                int vieIndex = Array.FindIndex(headerParts,
+                    h => string.Equals(h.Trim(), "VIE", StringComparison.InvariantCultureIgnoreCase));
+
+                Debug.WriteLine($"[TextList] ENG index: {engIndex}, VIE index: {vieIndex}");
+                if (engIndex < 0 || vieIndex < 0)
+                {
+                    Debug.WriteLine("[TextList] Cannot find ENG/VIE columns in header.");
+                    return;
+                }
+
+                for (int i = 1; i < lines.Length; i++)
+                {
+                    var line = lines[i];
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+
+                    var cols = line.Split(',');
+                    if (cols.Length <= Math.Max(engIndex, vieIndex))
+                        continue;
+
+                    var eng = cols[engIndex].Trim();
+                    var vie = cols[vieIndex].Trim();
+                    if (string.IsNullOrWhiteSpace(eng) || string.IsNullOrWhiteSpace(vie))
+                        continue;
+
+                    var key = NormalizeTitleKey(eng);
+                    _titleTranslations[key] = vie;
+                }
+
+                Debug.WriteLine($"[TextList] Loaded translations: {_titleTranslations.Count}");
+                foreach (var kv in _titleTranslations.Take(5))
+                {
+                    Debug.WriteLine($"[TextList] {kv.Key}  =>  {kv.Value}");
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"LoadTitleTranslations error: {ex.Message}");
+            }
+        }
+
+        private void ApplyLanguageToVideoTitles()
+        {
+            Debug.WriteLine($"[LangToggle] Use VI = {_useVietnameseTitles}");
+
+            // Làm trên _allVideos, vì _filteredVideos cũng chỉ là view lên cùng object
+            foreach (var v in _allVideos)
+            {
+                string vi = _useVietnameseTitles ? v.VietnameseTitle : string.Empty;
+
+                string newTitle = string.IsNullOrWhiteSpace(vi)
+                    ? v.EnglishTitle
+                    : vi;
+
+                Debug.WriteLine(
+                    $"[ApplyLang] EN='{v.EnglishTitle}' | VI='{vi}' | NewTitle='{newTitle}'");
+
+                v.Title = newTitle;   // property có INotifyPropertyChanged -> UI tự update
+            }
+
+            // Refresh lại view (nếu hàm này m đang dùng)
+            ApplyFilters();
+        }
+
+        private void UpdateLanguageToggleVisual()
+        {
+            if (LanguageToggleButton == null)
+                return;
+
+            if (_useVietnameseTitles)
+            {
+                LanguageToggleButton.Content = "VI";
+                LanguageToggleButton.Background = (Brush)FindResource("AccentBrush");
+                LanguageToggleButton.Foreground = Brushes.White;
+            }
+            else
+            {
+                LanguageToggleButton.Content = "EN";
+                LanguageToggleButton.Background = Brushes.Transparent;
+                LanguageToggleButton.Foreground = Brushes.White;
+            }
+        }
+        private void LanguageToggleButton_Click(object sender, RoutedEventArgs e)
+        {
+            _useVietnameseTitles = !_useVietnameseTitles;
+            Debug.WriteLine($"[LangToggle] Use VI = {_useVietnameseTitles}");
+            ApplyLanguageToVideoTitles();
+            UpdateLanguageToggleVisual();
+        }
+       
 
     }
 }
