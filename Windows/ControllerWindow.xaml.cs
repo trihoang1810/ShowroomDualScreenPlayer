@@ -125,10 +125,10 @@ namespace ShowroomDualScreenPlayer.Windows
 
             // Tự động play video đầu tiên nếu có video
             AutoPlayFirstVideo();
-            _allVideos = new ObservableCollection<VideoItem>();
-            _filteredVideos = new ObservableCollection<VideoItem>();
-            _categories = new List<string>();
-            VideoListBox.ItemsSource = _filteredVideos;
+            //_allVideos = new ObservableCollection<VideoItem>();
+            //_filteredVideos = new ObservableCollection<VideoItem>();
+            //_categories = new List<string>();
+            //VideoListBox.ItemsSource = _filteredVideos;
 
         }
 
@@ -283,7 +283,8 @@ namespace ShowroomDualScreenPlayer.Windows
 
 
                 }
-
+                ReorderCategories();
+                
                 CreateCategoryButtons();
                 // Apply default filters after loading
                 FilterByCategory("All");
@@ -434,13 +435,24 @@ namespace ShowroomDualScreenPlayer.Windows
                                            v.Title.IndexOf(query, StringComparison.InvariantCultureIgnoreCase) >= 0);
             }
 
-            // KHÔNG dùng OrderIndex nữa
-            foreach (var v in videos.OrderBy(v => v.Title, StringComparer.InvariantCultureIgnoreCase))
+            // Sort theo số đầu dòng trước, rồi mới tới Title để ổn định
+            var ordered = videos
+                .OrderBy(v => GetLeadingNumberFromVideo(v))   // hoặc GetLeadingNumber(v.Title)
+                .ThenBy(v => v.Title, StringComparer.InvariantCultureIgnoreCase);
+
+            foreach (var v in ordered)
             {
                 _filteredVideos.Add(v);
             }
 
+
             UpdateControlsState();
+        }
+        private static int GetLeadingNumberFromVideo(VideoItem v)
+        {
+            // Ưu tiên EnglishTitle để ổn định
+            var baseTitle = string.IsNullOrWhiteSpace(v.EnglishTitle) ? v.Title : v.EnglishTitle;
+            return GetLeadingNumber(baseTitle);
         }
 
 
@@ -590,18 +602,10 @@ namespace ShowroomDualScreenPlayer.Windows
         }
         private void PlayerWindow_PlaybackEnded(object? sender, EventArgs e)
         {
-            // Đảm bảo chạy trên UI thread của controller
+            // Chỉ xử lý auto-next ở đây
             Dispatcher.Invoke(() =>
             {
-                // Không có video hoặc chỉ có 1 video thì dừng hẳn
-                if (_filteredVideos == null || _filteredVideos.Count <= 1)
-                {
-                    NowPlayingLabel.Text = "No video playing";
-                    return;
-                }
-
-                // Auto-play next theo đúng logic PlayNext hiện tại
-                PlayNext();
+                AutoPlayNextSkippingInstructions();
             });
         }
         private void PlayerWindow_Closed(object? sender, EventArgs e)
@@ -773,7 +777,7 @@ namespace ShowroomDualScreenPlayer.Windows
             PositionSlider.Minimum = 0;
             PositionSlider.Maximum = 1;
             PositionSlider.Value = 0;
-            PositionTimeText.Text = "--:-- / --:--";
+            PositionTimeText.Text = "--:--/--:--";
         }
 
         private static string FormatTime(TimeSpan t)
@@ -1112,7 +1116,131 @@ namespace ShowroomDualScreenPlayer.Windows
             ApplyLanguageToVideoTitles();
             UpdateLanguageToggleVisual();
         }
-       
+        private bool IsInstructionGuide(VideoItem? item)
+        {
+            if (item == null) return false;
+
+            // 1) Ưu tiên check theo Category (m đang set Category = tên folder)
+            if (!string.IsNullOrEmpty(item.Category) &&
+                item.Category.Equals("Instructions Guide", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            // 2) Phòng hờ nếu Category thay đổi, check luôn tên thư mục trong Path
+            if (!string.IsNullOrEmpty(item.Path))
+            {
+                var dir = System.IO.Path.GetDirectoryName(item.Path) ?? string.Empty;
+                if (dir.IndexOf("Instructions Guide", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+
+            return false;
+        }
+        private int FindNextNonInstructionIndex(int currentIndex)
+        {
+            int count = VideoListBox.Items.Count;
+            if (count == 0)
+                return -1;
+
+            // Bắt đầu từ video kế tiếp
+            int index = (currentIndex + 1 + count) % count;
+
+            // Scan tối đa 1 vòng playlist
+            for (int i = 0; i < count; i++)
+            {
+                var item = VideoListBox.Items[index] as VideoItem;
+                if (item != null && !IsInstructionGuide(item))
+                    return index;
+
+                index = (index + 1) % count;
+            }
+
+            // Không có video nào khác ngoài Instructions Guide
+            return -1;
+        }
+
+        private void AutoPlayNextSkippingInstructions()
+        {
+            if (_filteredVideos == null || _filteredVideos.Count == 0)
+            {
+                NowPlayingLabel.Text = "No video playing";
+                return;
+            }
+
+            // Lấy index hiện tại từ ListBox (ưu tiên) hoặc dùng _currentIndex
+            int currentIndex = VideoListBox.SelectedIndex;
+            if (currentIndex < 0 || currentIndex >= _filteredVideos.Count)
+            {
+                currentIndex = (_currentIndex >= 0 && _currentIndex < _filteredVideos.Count)
+                    ? _currentIndex
+                    : 0;
+            }
+
+            // Tìm video tiếp theo không thuộc "Instructions Guide"
+            int nextIndex = FindNextNonInstructionIndex(currentIndex);
+
+            if (nextIndex < 0)
+            {
+                // Không tìm được video nào khác ngoài Instructions Guide
+                // => quay lại video ĐẦU TIÊN trong danh sách đang filter
+                nextIndex = 0;
+            }
+
+            _currentIndex = nextIndex;
+            VideoListBox.SelectedIndex = nextIndex;
+
+            var nextVideo = _filteredVideos[nextIndex];
+            PlayVideo(nextVideo);
+        }
+        /// <summary>
+        /// Lấy số thứ tự ở đầu chuỗi Title, ví dụ:
+        /// "1. Magnitude ..." -> 1
+        /// "10. ABC" -> 10
+        /// "  3   - XYZ" -> 3
+        /// Nếu không có số đầu dòng thì trả về int.MaxValue (để sort xuống cuối).
+        /// </summary>
+        private static int GetLeadingNumber(string? title)
+        {
+            if (string.IsNullOrWhiteSpace(title))
+                return int.MaxValue;
+
+            title = title.Trim();
+
+            int i = 0;
+
+            // Bỏ khoảng trắng đầu
+            while (i < title.Length && char.IsWhiteSpace(title[i]))
+                i++;
+
+            int start = i;
+
+            // Lấy block số liên tục đầu tiên
+            while (i < title.Length && char.IsDigit(title[i]))
+                i++;
+
+            // Không có chữ số nào ở đầu
+            if (i == start)
+                return int.MaxValue;
+
+            var numberPart = title.Substring(start, i - start);
+
+            // Thử parse, nếu quá lớn hoặc lỗi thì coi như không có số
+            if (int.TryParse(numberPart, out int n))
+                return n;
+
+            return int.MaxValue;
+        }
+        private void ReorderCategories()
+        {
+            // Giữ nguyên "All" ở đầu, chỉ đẩy "Instructions Guide" xuống cuối
+            var instr = _categories
+                .FirstOrDefault(c => c.Equals("Instructions Guide", StringComparison.OrdinalIgnoreCase));
+
+            if (instr != null)
+            {
+                _categories.Remove(instr);
+                _categories.Add(instr);
+            }
+        }
 
     }
 }
